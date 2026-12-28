@@ -20,9 +20,10 @@ Here you get one after every move.
 
 ## Play
 
-You need [conda](https://docs.conda.io/projects/conda/en/stable/user-guide/install/index.html). A GPU is
-only needed for training. The commands on this page are for Linux and for Macs with an Apple chip. On
-Windows, run them in [WSL](https://learn.microsoft.com/en-us/windows/wsl/install).
+You need conda. The simplest way to get it is [Miniforge](https://conda-forge.org/download/). Anaconda's
+version works too, but asks you to accept its terms of service first. A GPU is only needed for training.
+The commands on this page are for Linux and for Macs with an Apple chip. On Windows, run them in
+[WSL](https://learn.microsoft.com/en-us/windows/wsl/install).
 
 ```bash
 git clone https://github.com/Wavy-Hec/zero-to-checkmate.git
@@ -119,6 +120,8 @@ Each run writes a folder in `src/checkpoints/`, named after the game and the tim
 - a checkpoint every few iterations, which is the network saved at that point
 - `timing.csv`, with the speed, the losses and how often the network won
 - at the end, a picture of one final position
+
+A full run takes many hours. Start it inside `tmux`, so that it goes on when you close the terminal.
 
 `Config` in `train.py` lists all settings, and you type them like `env_id`. `use_wandb=true` also logs to
 Weights & Biases.
