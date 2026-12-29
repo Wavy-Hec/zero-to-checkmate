@@ -69,6 +69,7 @@ def _build_network(num_actions: int, settings: dict):
             num_channels=settings["num_channels"],
             num_blocks=settings["num_layers"],
             resnet_v2=settings["resnet_v2"],
+            policy_by_square=settings.get("policy_by_square", False),  # older ones do not have it
         )
         return net(observation, is_training=is_training, test_local_stats=False)
 

@@ -13,8 +13,9 @@
 # limitations under the License.
 #
 # This is the AlphaZero example of pgx (examples/alphazero/train.py), changed for this project. It
-# also trains full chess, continues stopped runs, writes timing.csv, leaves illegal moves out of
-# the evaluation, and draws the end of one game.
+# also trains full chess, plays every game to its end, searches the first move of every game,
+# continues stopped runs, writes timing.csv, leaves illegal moves out of the evaluation, and draws
+# the end of one game.
 
 """Trains a network to play chess the way AlphaZero does: by playing against itself.
 
@@ -25,9 +26,9 @@
 
 Every iteration has three steps:
 
-    selfplay    play many games at once, with a search before every move
-    who_won     give every position the result of its game
-    train       teach the network to predict what the search chose, and who won
+    selfplay        play on in many games at once, with a search before every move
+    how_it_ended    give every position the result of its game
+    train           teach the network to predict what the search chose, and who won
 
 Every few iterations the network is saved, and evaluate() measures it.
 """
@@ -66,6 +67,7 @@ class Config(BaseModel, extra="forbid"):  # so that a misspelled setting is an e
     num_channels: int = 128
     num_layers: int = 6  # residual blocks
     resnet_v2: bool = True  # batch norm before each convolution instead of after it
+    policy_by_square: bool = False  # every square scores its own moves, see network.py
     # self-play
     selfplay_batch_size: int = 1024  # games at the same time
     max_num_steps: int = 256  # moves in each of them, every iteration
@@ -80,10 +82,12 @@ class Config(BaseModel, extra="forbid"):  # so that a misspelled setting is an e
 
 
 # One position of full chess takes three times the memory, so fewer games fit on the GPU at the
-# same time. And there is more to learn.
+# same time. And there is more to learn. These settings were the fastest on an RTX 5080.
 CHESS_DEFAULTS = {
+    "policy_by_square": True,
     "max_num_iters": 2000,
-    "selfplay_batch_size": 256,
+    "selfplay_batch_size": 512,
+    "max_num_steps": 128,
     "training_batch_size": 1024,
     "eval_interval": 10,
 }
@@ -109,6 +113,7 @@ def forward_fn(observation, is_training):
         num_channels=config.num_channels,
         num_blocks=config.num_layers,
         resnet_v2=config.resnet_v2,
+        policy_by_square=config.policy_by_square,
     )
     return net(observation, is_training=is_training, test_local_stats=False)
 
@@ -119,10 +124,19 @@ forward = hk.without_apply_rng(hk.transform_with_state(forward_fn))
 optimizer = optax.adam(config.learning_rate)
 
 
+# Self-play asks the network far more often than training does. Half precision is good enough for
+# that, and new GPUs are more than twice as fast with it. CPUs are not.
+PRECISION = jnp.bfloat16 if jax.default_backend() == "gpu" else jnp.float32
+# A position of full chess has about 35 legal moves, and never more than 218, but pgx has room for
+# 4,672. The search copies its table of moves at every step, so it only gets the best ones.
+MOST_MOVES = 128
+
+
 def predict(model, state):
     """Ask the network: a score for every move, and the result it expects, from -1 to 1."""
-    (logits, value), _ = forward.apply(*model, state.observation, is_training=False)
-    return logits, value
+    model, picture = jax.tree.map(lambda x: x.astype(PRECISION), (model, state.observation))
+    (logits, value), _ = forward.apply(*model, picture, is_training=False)
+    return logits.astype(jnp.float32), value.astype(jnp.float32)
 
 
 def mask_illegal(logits, state):
@@ -131,70 +145,100 @@ def mask_illegal(logits, state):
     return jnp.where(state.legal_action_mask, logits, jnp.finfo(logits.dtype).min)
 
 
-def look_ahead(model, rng_key, action, state):
+def best_moves(logits, state):
+    """The moves with the highest scores: first their scores, then which moves they are."""
+    return jax.lax.top_k(mask_illegal(logits, state), min(MOST_MOVES, env.num_actions))
+
+
+def look_ahead(model, rng_key, choice, position):
     """One step of the search: try a move, and ask the network about the position after it.
 
-    mctx decides the arguments. rng_key is there for games with dice.
+    mctx decides the arguments. rng_key is there for games with dice. A position is a state of
+    the game, and the moves that the search can choose from in it.
     """
+    state, moves = position
     mover = state.current_player
-    state = jax.vmap(env.step)(state, action)
+    state = jax.vmap(env.step)(state, moves[jnp.arange(games_per_device), choice])
     logits, value = predict(model, state)
+    logits, moves = best_moves(logits, state)
     output = mctx.RecurrentFnOutput(
         reward=state.rewards[jnp.arange(games_per_device), mover],
         # The value is the next player's view, and what is good for them is bad for the mover,
         # hence -1. Nothing follows a finished game, hence 0.
         discount=jnp.where(state.terminated, 0.0, -1.0),
-        prior_logits=mask_illegal(logits, state),
+        prior_logits=logits,
         value=jnp.where(state.terminated, 0.0, value),
     )
-    return output, state
+    # The search keeps every position it has seen. Without the network's picture they are smaller.
+    return output, (state.replace(observation=None), moves)
+
+
+def search(model, state, rng_key, gumbel_scale=1.0):
+    """Look ahead. Returns the move to play, and how much the search liked each possible move."""
+    logits, value = predict(model, state)
+    logits, moves = best_moves(logits, state)
+    found = mctx.gumbel_muzero_policy(
+        params=model,
+        rng_key=rng_key,
+        root=mctx.RootFnOutput(
+            prior_logits=logits, value=value, embedding=(state.replace(observation=None), moves)
+        ),
+        recurrent_fn=look_ahead,
+        num_simulations=config.num_simulations,
+        invalid_actions=~jnp.take_along_axis(state.legal_action_mask, moves, axis=-1),
+        gumbel_scale=gumbel_scale,  # noise, so that it also tries moves it does not believe in
+    )
+    games = jnp.arange(games_per_device)
+    liked = jnp.zeros((games_per_device, env.num_actions))
+    liked = liked.at[games[:, None], moves].set(found.action_weights)
+    return moves[games, found.action], liked
 
 
 @jax.pmap
-def selfplay(model, rng_key):
-    """Play max_num_steps moves in every game. Where a game ends, a new one starts.
+def new_games(rng_key):
+    return jax.vmap(env.init)(jax.random.split(rng_key, games_per_device))
 
-    Returns four things for every move: the position before it, how much the search liked each
-    possible move, the reward of the player who moved, and whether the game ended.
+
+@jax.pmap
+def selfplay(model, games, rng_key):
+    """Play the next max_num_steps moves in every game. Where a game ends, a new one starts.
+
+    Returns the games as they are now, what the network expects in each of them, and four things
+    for every move: the position before it, how much the search liked each possible move, the
+    reward of the player who moved, and whether the game ended.
     """
 
     def play_move(state, key):
         search_key, reset_key = jax.random.split(key)
-        logits, value = predict(model, state)
-        search = mctx.gumbel_muzero_policy(
-            params=model,
-            rng_key=search_key,
-            root=mctx.RootFnOutput(prior_logits=logits, value=value, embedding=state),
-            recurrent_fn=look_ahead,
-            num_simulations=config.num_simulations,
-            invalid_actions=~state.legal_action_mask,
-            gumbel_scale=1.0,  # noise, so that it also tries moves it does not believe in
-        )
+        move, liked = search(model, state, search_key)
         reset_keys = jax.random.split(reset_key, games_per_device)
-        after = jax.vmap(auto_reset(env.step, env.init))(state, search.action, reset_keys)
+        after = jax.vmap(auto_reset(env.step, env.init))(state, move, reset_keys)
         reward = after.rewards[jnp.arange(games_per_device), state.current_player]
-        return after, (state.observation, search.action_weights, reward, after.terminated)
+        # pgx starts the new game but leaves it marked as over, and the search cannot look ahead
+        # in a game that is over. So take the mark away.
+        now = after.replace(terminated=jnp.zeros_like(after.terminated))
+        return now, (state.observation, liked, reward, after.terminated)
 
-    rng_key, sub_key = jax.random.split(rng_key)
-    state = jax.vmap(env.init)(jax.random.split(sub_key, games_per_device))
-    # scan is a for loop that JAX can compile. It passes the state on and collects the rest.
-    _, moves = jax.lax.scan(play_move, state, jax.random.split(rng_key, config.max_num_steps))
-    return moves
+    # scan is a for loop that JAX can compile. It passes the games on and collects the rest.
+    games, moves = jax.lax.scan(play_move, games, jax.random.split(rng_key, config.max_num_steps))
+    _, guess = predict(model, games)
+    return games, guess, moves
 
 
-def who_won(reward, terminated):
-    """The result of its game for every position, seen by the player to move: 1, 0 or -1.
+def how_it_ended(reward, terminated, guess):
+    """The result of its game for every position, from 1 to -1, seen by the player to move.
 
     The reward comes with the last move of a game, so go back from the last move to the first and
     pass the result on. The arrays are (device, move, game), so [:, i] is move i of every game.
-    Self-play stops in the middle of the last games. Their positions are not `finished`.
+    Where a game is still going at the end, the network's own guess takes the place of the result.
     """
-    result, finished = reward.copy(), terminated.copy()
-    for i in reversed(range(config.max_num_steps - 1)):
-        # The next move was the opponent's, and their win is this player's loss.
-        result[:, i] = np.where(terminated[:, i], reward[:, i], -result[:, i + 1])
-        finished[:, i] |= finished[:, i + 1]
-    return result, finished
+    result = np.zeros_like(reward)
+    next_player = guess
+    for i in reversed(range(config.max_num_steps)):
+        # The next move is the opponent's, and their win is this player's loss.
+        result[:, i] = np.where(terminated[:, i], reward[:, i], -next_player)
+        next_player = result[:, i]
+    return result
 
 
 class Samples(NamedTuple):
@@ -203,7 +247,6 @@ class Samples(NamedTuple):
     observation: np.ndarray
     policy_target: np.ndarray  # how much the search liked each move
     value_target: np.ndarray  # the result for the player to move
-    finished: np.ndarray  # False where nobody knows the result
 
 
 def loss_fn(params, averages, samples):
@@ -212,7 +255,7 @@ def loss_fn(params, averages, samples):
         params, averages, samples.observation, is_training=True
     )
     policy_loss = optax.softmax_cross_entropy(logits, samples.policy_target).mean()
-    value_loss = (optax.l2_loss(value, samples.value_target) * samples.finished).mean()
+    value_loss = optax.l2_loss(value, samples.value_target).mean()
     return policy_loss + value_loss, (averages, policy_loss, value_loss)
 
 
@@ -298,6 +341,10 @@ def main():
         opt_state = optimizer.init(model[0])
         rng_key = jax.random.PRNGKey(config.seed)
         iteration, frames, hours = 0, 0, 0.0
+    games = stopped.get("games") if stopped else None
+    if games is None or games.terminated.shape != (num_devices, games_per_device):
+        rng_key, sub_key = jax.random.split(rng_key)
+        games = new_games(jax.random.split(sub_key, num_devices))
     print(f"Saving this run in {folder}. JAX compiles first, so the start takes a while.")
 
     # Give every device a copy. pmap makes them, with the same axis name as train, so that they
@@ -307,7 +354,7 @@ def main():
     )
 
     columns = ["iteration", "hours", "frames", "iter_frames", "iter_seconds", "frames_per_sec",
-               "policy_loss", "value_loss", "win_rate", "draw_rate"]
+               "policy_loss", "value_loss", "games_ended", "games_drawn", "win_rate", "draw_rate"]
     timing = checkpoint.open_log(os.path.join(folder, "timing.csv"), columns, iteration)
     wandb.init(
         project="pgx-az",
@@ -329,6 +376,7 @@ def main():
                     "pgx.__version__": pgx.__version__,
                     "model": first_copy(model),
                     "opt_state": first_copy(opt_state),
+                    "games": jax.device_get(games),
                     "rng_key": rng_key,
                     "iteration": iteration,
                     "frames": frames,
@@ -352,12 +400,14 @@ def main():
 
         # Play
         rng_key, sub_key = jax.random.split(rng_key)
-        moves = jax.device_get(selfplay(model, jax.random.split(sub_key, num_devices)))
+        games, guess, moves = selfplay(model, games, jax.random.split(sub_key, num_devices))
+        moves = jax.device_get(moves)  # under the same name, so that the GPU's copy is freed
         observation, action_weights, reward, terminated = moves
-        samples = Samples(observation, action_weights, *who_won(reward, terminated))
+        result = how_it_ended(reward, terminated, jax.device_get(guess))
         # (device, move, game, ...) becomes one long row of positions
-        samples = jax.tree.map(lambda x: x.reshape(-1, *x.shape[3:]), samples)
-        iter_frames = len(samples.finished)
+        samples = jax.tree.map(lambda x: x.reshape(-1, *x.shape[3:]),
+                               Samples(observation, action_weights, result))
+        iter_frames = len(samples.value_target)
 
         # Learn, in random order, because positions from the same game are too much alike
         rng_key, sub_key = jax.random.split(rng_key)
@@ -382,6 +432,8 @@ def main():
             "frames_per_sec": iter_frames / iter_seconds,
             "policy_loss": sum(policy_losses) / num_updates,
             "value_loss": sum(value_losses) / num_updates,
+            "games_ended": terminated.sum().item(),
+            "games_drawn": (terminated & (reward == 0)).sum().item(),
             **measured,
         }
         print(f"Iteration {iteration} of {config.max_num_iters}: "

@@ -1,13 +1,26 @@
 """The network: a ResNet with two answers, a score for every move and the expected result.
 
-It comes from the AlphaZero example of pgx (examples/alphazero/network.py, Apache License 2.0),
-with only the comments changed. That one follows Haiku's ResNet:
+It comes from the AlphaZero example of pgx (examples/alphazero/network.py, Apache License 2.0).
+That one follows Haiku's ResNet:
 https://github.com/deepmind/dm-haiku/blob/main/haiku/_src/nets/resnet.py
+
+New here is policy_by_square. The example squeezes the whole board into two numbers per square
+before it scores the moves. That is enough for Go, where a move is only a square. In full chess
+there are 4,672 moves, so there every square scores the 73 ways to move from it, as in AlphaZero.
 """
 
 import haiku as hk
 import jax
 import jax.numpy as jnp
+
+
+def by_square(planes):
+    """Put the scores of (board, row, column, way to move) in the order of pgx's moves.
+
+    pgx goes up each file, one after the other. The picture has the last rank on top, so it is
+    turned over first.
+    """
+    return planes[:, ::-1].transpose((0, 2, 1, 3)).reshape((planes.shape[0], -1))
 
 
 class BlockV1(hk.Module):
@@ -48,6 +61,7 @@ class AZNet(hk.Module):
         num_channels: int = 64,
         num_blocks: int = 5,
         resnet_v2: bool = True,
+        policy_by_square: bool = False,
         name="az_net",
     ):
         super().__init__(name=name)
@@ -56,9 +70,11 @@ class AZNet(hk.Module):
         self.num_blocks = num_blocks
         self.resnet_v2 = resnet_v2
         self.resnet_cls = BlockV2 if resnet_v2 else BlockV1
+        self.policy_by_square = policy_by_square
 
     def __call__(self, x, is_training, test_local_stats):
-        x = x.astype(jnp.float32)
+        if not jnp.issubdtype(x.dtype, jnp.floating):  # numbers in half precision stay like that
+            x = x.astype(jnp.float32)
         x = hk.Conv2D(self.num_channels, kernel_shape=3)(x)
 
         if not self.resnet_v2:
@@ -75,11 +91,15 @@ class AZNet(hk.Module):
             x = jax.nn.relu(x)
 
         # policy head
-        logits = hk.Conv2D(output_channels=2, kernel_shape=1)(x)
-        logits = hk.BatchNorm(True, True, 0.9)(logits, is_training, test_local_stats)
-        logits = jax.nn.relu(logits)
-        logits = hk.Flatten()(logits)
-        logits = hk.Linear(self.num_actions)(logits)
+        if self.policy_by_square:
+            ways_to_move = self.num_actions // (x.shape[1] * x.shape[2])
+            logits = by_square(hk.Conv2D(output_channels=ways_to_move, kernel_shape=1)(x))
+        else:
+            logits = hk.Conv2D(output_channels=2, kernel_shape=1)(x)
+            logits = hk.BatchNorm(True, True, 0.9)(logits, is_training, test_local_stats)
+            logits = jax.nn.relu(logits)
+            logits = hk.Flatten()(logits)
+            logits = hk.Linear(self.num_actions)(logits)
 
         # value head
         v = hk.Conv2D(output_channels=1, kernel_shape=1)(x)

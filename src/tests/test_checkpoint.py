@@ -14,8 +14,8 @@ import pytest
 import checkpoint
 from play.agent import Agent, _Unpickler
 
-SETTINGS = {"env_id": "chess", "num_channels": 128, "num_layers": 6, "resnet_v2": True, "seed": 0,
-            "selfplay_batch_size": 64, "max_num_iters": 400}
+SETTINGS = {"env_id": "chess", "num_channels": 128, "num_layers": 6, "resnet_v2": True,
+            "policy_by_square": True, "seed": 0, "selfplay_batch_size": 64, "max_num_iters": 400}
 # As much of a stopped run as checkpoint.settings looks at.
 STOPPED = {"iteration": 120, "config": SimpleNamespace(**SETTINGS)}
 
@@ -49,16 +49,36 @@ def test_it_keeps_the_old_settings_unless_you_type_new_ones():
 
 @pytest.mark.parametrize("name, value", [
     ("env_id", "gardner_chess"), ("num_channels", 64), ("num_layers", 2), ("resnet_v2", False),
-    ("seed", 1),
+    ("policy_by_square", False), ("seed", 1),
 ])
 def test_some_settings_cannot_change(name, value):
     with pytest.raises(SystemExit, match=f"{name}={SETTINGS[name]}"):
         checkpoint.settings(STOPPED, {name: value})
 
 
+def test_an_older_run_keeps_its_old_policy_head():
+    """It started before that setting existed."""
+    older = {name: value for name, value in SETTINGS.items() if name != "policy_by_square"}
+    stopped = {"iteration": 120, "config": SimpleNamespace(**older)}
+    assert checkpoint.settings(stopped, {"resume": "x"})["policy_by_square"] is False
+    with pytest.raises(SystemExit, match="policy_by_square=False"):
+        checkpoint.settings(stopped, {"policy_by_square": True})
+
+
 def test_a_finished_run_needs_a_higher_max_num_iters():
     with pytest.raises(SystemExit, match="max_num_iters"):
         checkpoint.settings({**STOPPED, "iteration": 400}, {"resume": "x"})
+
+
+def test_a_log_with_other_columns_keeps_its_numbers_in_place(tmp_path):
+    path = tmp_path / "timing.csv"
+    path.write_text("iteration,win_rate\n1,0.5\n2,0.7\n3,0.9\n4")  # the power went during row 4
+    checkpoint.open_log(str(path), ["iteration", "games_ended", "win_rate"], iteration=2)
+    with open(path, newline="") as f:
+        assert list(csv.DictReader(f)) == [
+            {"iteration": "1", "games_ended": "", "win_rate": "0.5"},
+            {"iteration": "2", "games_ended": "", "win_rate": "0.7"},
+        ]
 
 
 def read(run):

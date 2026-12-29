@@ -14,7 +14,9 @@ import re
 
 # The saved weights only fit a network of this shape playing this game, and the random numbers
 # go on from the saved key, so a new seed would do nothing.
-FIXED = ("env_id", "num_channels", "num_layers", "resnet_v2", "seed")
+FIXED = ("env_id", "num_channels", "num_layers", "resnet_v2", "policy_by_square", "seed")
+# Settings that older runs do not have, and what those runs do.
+ADDED_LATER = {"policy_by_square": False}
 
 
 def save(path, contents):
@@ -46,7 +48,7 @@ def load(path):
 
 def settings(stopped, typed):
     """The settings the run was started with, except for the ones typed now."""
-    old = vars(stopped["config"])
+    old = {**ADDED_LATER, **vars(stopped["config"])}
     for name in FIXED:
         if name in typed and typed[name] != old[name]:
             raise SystemExit(f"This run has {name}={old[name]}, and that cannot change halfway.")
@@ -61,17 +63,19 @@ def open_log(path, columns, iteration):
     """Open timing.csv for writing, with the rows up to `iteration` still in it.
 
     A stopped run may have logged iterations after its last checkpoint. Those are about to be
-    done again, so their old rows go.
+    done again, so their old rows go. A column that the old log did not have stays empty.
     """
     rows = []
     if os.path.exists(path):
         with open(path, newline="") as f:
-            for row in csv.reader(f):
-                # isdigit leaves out the header, and a line that a power cut has damaged.
-                if row and row[0].isdigit() and int(row[0]) <= iteration:
+            for row in csv.DictReader(f):
+                number = row.get("iteration") or ""  # a power cut can leave a damaged line
+                if number.isdigit() and int(number) <= iteration:
                     rows.append(row)
     with open(path + ".part", "w", newline="") as f:
-        csv.writer(f).writerows([columns, *rows])
+        log = csv.DictWriter(f, columns, extrasaction="ignore")
+        log.writeheader()
+        log.writerows(rows)
         f.flush()
         os.fsync(f.fileno())
     os.replace(path + ".part", path)
