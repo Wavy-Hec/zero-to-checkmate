@@ -16,6 +16,7 @@ dependencies:
       - omegaconf
       - pydantic
       - wandb
+      - matplotlib
       # the page
       - fastapi
       - "uvicorn[standard]"

@@ -2,6 +2,7 @@
 
     python match.py checkpoints/<run>/000400.ckpt checkpoints/<run>/000100.ckpt
     python match.py checkpoints/<run>/000400.ckpt baselines/gardner_chess_v0.ckpt
+    python match.py checkpoints/<run>/002000.ckpt stockfish:1500    # full chess only
 
 A network always plays the same move in the same position, so without help every game would be
 the same. That is why each game starts with a few random moves. Such an opening can be better for
@@ -16,6 +17,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from play.agent import Agent
+from play.stockfish import Stockfish
 
 RANDOM_MOVES = 2  # by each side, at the start of every game
 
@@ -68,25 +70,50 @@ def chance_of_luck(better, worse):
     return min(1, 2 * uneven / 2**flips)  # twice, because either network could be the lucky one
 
 
+def rating_difference(share):
+    """How many rating points the first one is ahead, given its share of the points.
+
+    Chess ratings are defined this way. With all the points or none, it could be any number.
+    """
+    return None if share in (0, 1) else 400 * math.log10(share / (1 - share))
+
+
+def load(name):
+    """The network in a .ckpt file, or Stockfish held back to a rating, as in stockfish:1500."""
+    if name.split(":")[0] != "stockfish":
+        return Agent.load(name)
+    stockfish = Stockfish(int(name.partition(":")[2] or 0))
+    print(f"Stockfish plays at a rating of {stockfish.rating}.")
+    return stockfish
+
+
 def main():
     parser = argparse.ArgumentParser(description="Play two checkpoints against each other.")
     parser.add_argument("first", help="a .ckpt file from train.py, or from baselines/")
-    parser.add_argument("second", help="its opponent")
+    parser.add_argument("second", help="its opponent: another one, or stockfish:1500")
     parser.add_argument("--openings", type=int, default=50, help="each one is played twice")
     parser.add_argument("--simulations", type=int, default=32,
                         help="how many times both look ahead before each move")
     args = parser.parse_args()
 
-    first, second = Agent.load(args.first), Agent.load(args.second)
-    if first.board.size != second.board.size:
-        raise SystemExit("One of these networks plays 5x5 chess and the other full chess.")
-    print(f"{args.first} against {args.second}: {2 * args.openings} games.")
-    with_white, with_black = play_match(first, second, args.openings, args.simulations)
+    first, second = load(args.first), load(args.second)
+    try:
+        if first.board.size != second.board.size:
+            raise SystemExit("One of these networks plays 5x5 chess and the other full chess.")
+        print(f"{args.first} against {args.second}: {2 * args.openings} games.")
+        with_white, with_black = play_match(first, second, args.openings, args.simulations)
+    finally:
+        for player in (first, second):
+            if isinstance(player, Stockfish):
+                player.quit()
 
     points = np.concatenate([with_white, with_black])
     won, drawn, lost = (points == 1).sum(), (points == 0.5).sum(), (points == 0).sum()
     print(f"The first network won {won}, drew {drawn} and lost {lost}. "
           f"That is {points.mean():.0%} of the points.")
+    difference = rating_difference(points.mean())
+    if difference is not None:
+        print(f"In rating points, the first one is about {difference:+.0f} ahead.")
 
     both_games = with_white + with_black  # out of 2, so more than 1 is better than the opponent
     better, worse = int((both_games > 1).sum()), int((both_games < 1).sum())

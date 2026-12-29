@@ -59,8 +59,9 @@ shows both: what the network wanted at first, and what it chose after the search
 
 To learn, it repeats three steps, as AlphaZero did:
 
-1. Play many games against itself, with a search before every move.
-2. Give every position the result of its game.
+1. Play on in many games against itself, with a search before every move.
+2. Give every position the result of its game. If the game is still going, the network's own guess
+   stands in for the result.
 3. Learn to predict what the search chose, and who won.
 
 It never sees a game played by people.
@@ -93,7 +94,7 @@ baseline.
 
 Pgx is a library of board games written in JAX, so thousands of games can run at once on a GPU
 ([paper](https://arxiv.org/abs/2303.17503), NeurIPS 2023). From pgx come the rules of the game, the
-trained 5×5 network, `network.py`, and the AlphaZero example that `train.py` began as. The search comes
+trained 5×5 network, and the AlphaZero example that `train.py` and `network.py` began as. The search comes
 from [mctx](https://github.com/google-deepmind/mctx). It is
 [Gumbel AlphaZero](https://openreview.net/forum?id=bERaNdoegnO), a later version of AlphaZero's search
 that learns better when it looks ahead only a few times.
@@ -102,8 +103,13 @@ New here are:
 
 - the page with its printout and score sheet, and the game in the terminal
 - the chess set, modeled in code
-- in the trainer: full chess, continuing a stopped run, the timing log, and a picture of one final position
-- matches between two checkpoints, which also say whether the result can be luck
+- in the trainer: full chess, games that go on until they end, a search before the first move of every
+  game, continuing a stopped run, the timing log, and a picture of one final position
+- for full chess, a network in which every square scores its own moves, as in AlphaZero. After 12 minutes
+  of training each, it won 195 of 200 games against the network of pgx's example, and lost none
+- for full chess, a search that only keeps the best 128 moves of each position instead of room for all
+  4,672. With half precision, self-play is almost seven times faster on an RTX 5080
+- matches between two checkpoints, or against Stockfish, which also say whether the result can be luck
 
 ## Train your own
 
@@ -153,12 +159,13 @@ Before a long run, try the GPU with the [tests](#tests) and the tiny run above.
 | Default settings | Iterations | GPU memory | RAM for the games |
 |---|---|---|---|
 | 5×5 | 400 | 6 GB | 9 GB |
-| 8×8 | 2,000 | 5 GB | 7 GB |
+| 8×8 | 2,000 | 7 GB | 7 GB |
 
-The memory was calculated, not measured on a real GPU. For the time, multiply the iterations by
-`iter_seconds` in `timing.csv`. Skip the first row, and the first one after you continue a run, because
-those include compiling. The authors of pgx needed 14.3 hours for the 5×5 run on four RTX A4000 GPUs
-([table 23](https://arxiv.org/pdf/2303.17503)).
+On an RTX 5080 one iteration of 8×8 takes 14 seconds, so the full run takes about 8 hours. The GPU memory
+for 8×8 was measured there, and the other numbers are calculated. For the time on your GPU, multiply the
+iterations by `iter_seconds` in `timing.csv`. Skip the first row, and the first one after you continue a
+run, because those include compiling. The authors of pgx needed 14.3 hours for the 5×5 run on four RTX
+A4000 GPUs ([table 23](https://arxiv.org/pdf/2303.17503)).
 
 ### Continue a stopped run
 
@@ -193,19 +200,40 @@ happens sooner or later even with two equal networks.
 
 To see whether your 5×5 network beats the pgx baseline, let it play `baselines/gardner_chess_v0.ckpt`.
 
+For full chess, let it play [Stockfish](https://stockfishchess.org), one of the strongest chess programs.
+Stockfish can hold itself back to a rating. `stockfish` alone is its weakest one:
+
+```bash
+sudo apt install stockfish
+python match.py checkpoints/<run>/002000.ckpt stockfish --simulations 400
+python match.py checkpoints/<run>/002000.ckpt stockfish:1600 --simulations 400
+```
+
+The match then also says how many rating points your network is ahead or behind. That number is rough.
+Stockfish gets only 0.05 seconds for a move here, and its ratings were measured with more time.
+
+To see how the network got stronger, let some of its checkpoints play Stockfish, each at a rating near
+their own. This writes `ratings.csv` and a picture of the curve to the run's folder:
+
+```bash
+python rating.py checkpoints/<run>
+```
+
 ## How it fits together
 
 ```text
 src/
   train.py               the trainer: self-play, search, learn, repeat
   checkpoint.py          saves a run, and continues a stopped one
-  match.py               plays two checkpoints against each other
+  match.py               plays two checkpoints against each other, or one against Stockfish
+  rating.py              measures how strong a run became, hour by hour
   network.py             the network
   baselines/             the pgx baseline, a trained 5x5 network
 
   play/
     board.py             pgx's rules, translated into normal chess notation
     agent.py             loads a network, picks its move, and reports what it considered
+    stockfish.py         Stockfish as an opponent in a match
     game.py              one game between you and the network
     server.py            lets the page talk to a game
     cli_play.py          the same game in the terminal
