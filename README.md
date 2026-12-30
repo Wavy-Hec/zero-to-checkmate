@@ -2,11 +2,11 @@
 
 Play chess against a neural network that started from zero and learned by playing itself, the way
 [AlphaZero](https://en.wikipedia.org/wiki/AlphaZero) did, and see what it was thinking. The project
-begins on a 5×5 board, and full 8×8 chess is next.
+began on a 5×5 board. Now it [learns full chess](#full-chess-from-zero).
 
-Made by [Hector Lugo](https://github.com/Wavy-Hec) in Python, with JAX. The network you play today was
-trained by the authors of [pgx](https://github.com/sotetsuk/pgx). Training one here
-[comes next](#what-is-next).
+Made by [Hector Lugo](https://github.com/Wavy-Hec) in Python, with JAX. The 5×5 network you play was
+trained by the authors of [pgx](https://github.com/sotetsuk/pgx). The one for full chess was trained
+here, in 12 hours on one graphics card.
 
 ![A game against the network. After every reply, a printout shows which moves it considered](docs/game.webp)
 
@@ -17,6 +17,38 @@ looking ahead, and the result it expects. At the end of this clip it changes its
 In 1997 Garry Kasparov asked for the printouts of the chess computer Deep Blue.
 [IBM refused, and only published them later](https://en.wikipedia.org/wiki/Deep_Blue_(chess_computer)).
 Here you get one after every move.
+
+## Full chess, from zero
+
+![The network wins a game of full chess by checkmate](docs/full-chess.webp)
+
+*The network has White and looks ahead 128 times before every move. Black is Stockfish, held back to a
+rating of 1,800. This is one of its wins: it won 4 of the 12 games played for this clip, and lost 8.*
+
+On December 30, 2026, a network that knew only the rules started to train on one RTX 5080. In 12 hours it
+saw 202 million positions, all from games against itself. Some of its checkpoints then played 100 games
+each against Stockfish:
+
+| Hours of training | Rating |
+|---|---|
+| 0 | none, it lost all 100 games against Stockfish at its weakest, 1,320 |
+| 1.2 | 1,420 |
+| 2.3 | 1,620 |
+| 3.4 | 1,660 |
+| 4.5 | 1,740 |
+| 5.5 | 1,710 |
+| 6.6 | 1,790 |
+
+The ratings are on Stockfish's own scale, and rough. With 100 games they can be off by about 70 points, and
+Stockfish had only 0.05 seconds for a move. The second half of the run is not rated yet.
+
+Nobody showed it an opening. Still, it starts with 1. e4 and then brings out its knights.
+
+What does not work yet:
+
+- It learned most in the first two hours. After that it got better much more slowly.
+- Against random moves it wins 96% of its games and draws the rest. A strong player would win them all.
+- A grandmaster has a rating of about 2,500. That is the [next goal](#what-is-next).
 
 ## Play
 
@@ -78,14 +110,14 @@ the opening position, where 50% is a draw. After looking ahead 400 times it expe
 
 ## What is next
 
-1. Train a 5×5 network here, and see whether it finds the draw, and when.
-2. Put the page online with that network, so that you can play without installing anything.
-3. Move on to full 8×8 chess. The trainer and the page can do it already. One GPU will not make a strong
-   player, so the question is how far it gets.
+1. Get full chess to the level of a grandmaster, about 2,500, still only from its own games. That needs a
+   better trainer, and then many more nights on the same graphics card. The question is how far one gets.
+2. Train a 5×5 network here, and see whether it finds the draw, and when.
+3. Put the page online, so that you can play without installing anything.
 4. Compare the speed of CPUs and GPUs, with more games at once and more looks ahead. Every run already
    writes its speed to `timing.csv`.
 
-No full training run has been done here yet. If you do one, or if you find a bug,
+The 5×5 run has not been done here yet. If you do it, or if you find a bug,
 [open an issue](https://github.com/Wavy-Hec/zero-to-checkmate/issues).
 [Compare two checkpoints](#compare-two-checkpoints) shows how to test your network against the pgx
 baseline.
@@ -127,7 +159,14 @@ Each run writes a folder in `src/checkpoints/`, named after the game and the tim
 - `timing.csv`, with the speed, the losses and how often the network won
 - at the end, a picture of one final position
 
-A full run takes many hours. Start it inside `tmux`, so that it goes on when you close the terminal.
+A full run takes many hours. Start it inside `tmux`, so that it goes on when you close the terminal. The run
+[at the top](#full-chess-from-zero) had 9.5 hours with the usual learning rate, and then 2.5 hours with a
+fifth of it:
+
+```bash
+python train.py env_id=chess max_num_iters=2440
+python train.py resume=checkpoints/<run>/002440.ckpt learning_rate=0.0002 max_num_iters=3080
+```
 
 `Config` in `train.py` lists all settings, and you type them like `env_id`. `use_wandb=true` also logs to
 Weights & Biases.
