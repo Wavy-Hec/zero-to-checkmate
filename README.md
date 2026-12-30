@@ -25,9 +25,9 @@ Here you get one after every move.
 *The network has White and looks ahead 128 times before every move. Black is Stockfish, held back to a
 rating of 1,800. This is one of its wins: it won 4 of the 12 games played for this clip, and lost 8.*
 
-On December 30, 2026, a network that knew only the rules started to train on one RTX 5080. In 12 hours it
-saw 202 million positions, all from games against itself. Some of its checkpoints then played 100 games
-each against Stockfish:
+On the evening of December 29, 2026, a network that knew only the rules started to train on one RTX 5080.
+In 12 hours it saw 202 million positions, all from games against itself. Some of its checkpoints then
+played 100 games each against Stockfish, looking ahead 128 times before every move:
 
 | Hours of training | Rating |
 |---|---|
@@ -47,8 +47,10 @@ Nobody showed it an opening. Still, it starts with 1. e4 and then brings out its
 What does not work yet:
 
 - It learned most in the first two hours. After that it got better much more slowly.
-- Against random moves it wins 96% of its games and draws the rest. A strong player would win them all.
-- A grandmaster has a rating of about 2,500. That is the [next goal](#what-is-next).
+- Without looking ahead, and picking its moves partly by chance, it wins 96% of its games against random
+  moves and draws the rest.
+- A grandmaster has a rating of about 2,500, on the scale for people. The same number on Stockfish's scale
+  is the [next goal](#what-is-next).
 
 ## Play
 
@@ -100,9 +102,9 @@ It never sees a game played by people.
 
 ## Why start with 5×5
 
-One GPU is not enough to train a strong player of full chess this way, but 5×5 chess is small enough to
-try. This game, Gardner's minichess, was [solved in 2013](https://arxiv.org/abs/1307.7118): with perfect
-play it is a draw.
+Full chess takes one GPU a long time, and it is open how strong it gets. 5×5 chess is much smaller. This
+game, Gardner's minichess, was [solved in 2013](https://arxiv.org/abs/1307.7118): with perfect play it is
+a draw.
 
 So there is a question to test: **does a network that has only ever played itself find out that the
 game is a draw, and when?** The pgx baseline comes close. At first it expects White to score 56% from
