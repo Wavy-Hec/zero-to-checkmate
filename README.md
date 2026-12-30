@@ -38,15 +38,17 @@ played 100 games each against Stockfish, looking ahead 128 times before every mo
 | 4.5 | 1,740 |
 | 5.5 | 1,710 |
 | 6.6 | 1,790 |
+| 12.0 | 1,800 |
 
 The ratings are on Stockfish's own scale, and rough. With 100 games they can be off by about 70 points, and
-Stockfish had only 0.05 seconds for a move. The second half of the run is not rated yet.
+Stockfish had only 0.05 seconds for a move.
 
 Nobody showed it an opening. Still, it starts with 1. e4 and then brings out its knights.
 
 What does not work yet:
 
-- It learned most in the first two hours. After that it got better much more slowly.
+- It stopped getting better. It learned most in the first two hours, and the last five brought nothing that
+  100 games can show. So more hours alone will not help, and the training itself has to change.
 - Without looking ahead, and picking its moves partly by chance, it wins 96% of its games against random
   moves and draws the rest.
 - A grandmaster has a rating of about 2,500, on the scale for people. The same number on Stockfish's scale
