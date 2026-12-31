@@ -6,7 +6,7 @@ began on a 5×5 board. Now it [learns full chess](#full-chess-from-zero).
 
 Made by [Hector Lugo](https://github.com/Wavy-Hec) in Python, with JAX. The 5×5 network you play was
 trained by the authors of [pgx](https://github.com/sotetsuk/pgx). The one for full chess was trained
-here, in 12 hours on one graphics card.
+here, in two nights on one graphics card.
 
 ![A game against the network. After every reply, a printout shows which moves it considered](docs/game.webp)
 
@@ -20,43 +20,41 @@ Here you get one after every move.
 
 ## Full chess, from zero
 
-![The network wins a game of full chess by checkmate](docs/full-chess.webp)
+![The network wins a game of full chess by checkmate, with Black](docs/full-chess.webp)
 
-*The network has White and looks ahead 128 times before every move. Black is Stockfish, held back to a
-rating of 1,800. This is one of its wins: it won 4 of the 12 games played for this clip, and lost 8.*
+*The network has Black and looks ahead 128 times before every move. White is Stockfish, held back to a
+rating of 2,200. Of the 12 games played for this clip, the network won 4, drew 2 and lost 6.*
 
 On the evening of December 29, 2026, a network that knew only the rules started to train on one RTX 5080.
-In 12 hours it saw 202 million positions, all from games against itself. Some of its checkpoints then
-played 100 games each against Stockfish, looking ahead 128 times before every move:
+After two nights, all of it against itself, it is at a rating of about **2,250 with 128 looks ahead, and
+2,320 with 800**:
 
-| Hours of training | Rating |
-|---|---|
-| 0 | none, it lost all 100 games against Stockfish at its weakest, 1,320 |
-| 1.2 | 1,420 |
-| 2.3 | 1,620 |
-| 3.4 | 1,660 |
-| 4.5 | 1,740 |
-| 5.5 | 1,710 |
-| 6.6 | 1,790 |
-| 12.0 | 1,800 |
+| | 128 looks ahead | 800 looks ahead |
+|---|---|---|
+| After the first night, 12 hours | 1,800 | |
+| The same network with a better search | 1,980 | 2,040 |
+| After the second night, 9.6 more hours with a new trainer | 2,250 | 2,320 |
 
-The ratings are on Stockfish's own scale, and rough. With 100 games they can be off by about 70 points, and
-Stockfish had only 0.05 seconds for a move.
+The ratings are on Stockfish's own scale, and rough. With 200 games they can be off by about 50 points,
+and Stockfish had only 0.05 seconds for a move. The 2,250 is the middle of two measurements, 2,210 and 2,290.
+In a direct match of 400 games, the new network won 290 against the old one and lost 72, both with the better
+search and 128 looks.
 
 Nobody showed it an opening. Still, it starts with 1. e4 and then brings out its knights.
 
 What does not work yet:
 
-- It stopped getting better. It learned most in the first two hours, and the last five brought nothing that
-  100 games can show. The next section says why.
-- Without looking ahead, and picking its moves partly by chance, it wins 96% of its games against random
-  moves and draws the rest.
-- A grandmaster has a rating of about 2,500, on the scale for people. The same number on Stockfish's scale
-  is the [next goal](#what-is-next).
+- A grandmaster has a rating of about 2,500, on the scale for people. The same number on Stockfish's scale,
+  with 800 looks ahead, is the [next goal](#what-is-next).
+- Most of the second night's gain came early. After a quarter of the night the network was 166 rating points
+  ahead of the day before, and all the rest of it brought about 60 more.
+- Its learning still wobbles. The average of its last ten checkpoints wins 57% of the points against the last
+  one alone. So the next nights need calmer or different learning steps.
 
-## Why it stopped, and a new trainer
+## The first night got stuck. What changed for the second one
 
-The next day I looked for the reason and found four:
+After the first night the rating was 1,800, and the last five of its 12 hours had brought nothing. I looked for
+the reason and found four:
 
 - **It did not trust its own search.** The network learns from what the search finds. One number says how
   much that counts against the network's first instinct. The search library has a default for Atari games, but
@@ -79,7 +77,7 @@ The next day I looked for the reason and found four:
   `selfplay/tree.py` only changes the few numbers that matter. It finds exactly the same moves. With 512
   games at once on an RTX 5080, it is 2.7 times as fast for 128 looks, and 5.6 times for 256.
 
-It has not trained for a whole night yet, so whether it gets further is still open.
+In its first night, 9.6 hours, it played 160 million moves and learned from 31 million positions.
 
 ## Play
 
@@ -142,8 +140,8 @@ the opening position, where 50% is a draw. After looking ahead 400 times it expe
 ## What is next
 
 1. Get full chess to a rating of 2,500 on Stockfish's scale, with 800 looks ahead and still only from its own
-   games. The [new trainer](#why-it-stopped-and-a-new-trainer) gets up to 300 hours for that on the same
-   graphics card. It may not be enough, and I stop earlier if the rating does not move.
+   games. The [new trainer](#the-first-night-got-stuck-what-changed-for-the-second-one) gets up to 300 hours for that
+   on the same graphics card. It may not be enough, and I stop earlier if the rating does not move.
 2. Train a 5×5 network here, and see whether it finds the draw, and when.
 3. Put the page online, so that you can play without installing anything.
 4. Compare the speed of CPUs and GPUs, with more games at once and more looks ahead. Every run already
