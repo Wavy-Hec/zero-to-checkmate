@@ -9,7 +9,8 @@ dependencies:
       # you change the version, change it there too.
       - jax==0.12.2
       - dm-haiku
-      - mctx
+      # pinned, because src/selfplay/tree.py replaces one of its functions. After upgrading, run the tests.
+      - mctx==0.0.71
       - optax
       # pinned, because src/play/board.py reads pgx's internal tables. After upgrading, run the tests.
       - pgx==2.6.0

@@ -43,6 +43,15 @@ def test_it_plays_a_checkmate_that_it_finds(agent, fen):
     assert thinking["expects"] == 1  # and it knows that this wins
 
 
+def test_in_a_match_it_plays_the_same_as_on_the_page():
+    agent = Agent.untrained("chess")
+    state = agent.board.start()
+    batch = jax.tree.map(lambda x: x[None], state)
+    chosen = int(agent.choose(batch, 24)[0])
+    assert agent.think(state, simulations=24)["move"] == {
+        action: move for move, action in agent.board.moves(state).items()}[chosen]
+
+
 def test_random_numbers_repeat():
     # Training needs them. In early 2025 NVIDIA warned that they did not on 50-series GPUs:
     # https://docs.nvidia.com/deeplearning/frameworks/jax-release-notes/rel-25-01.html

@@ -13,13 +13,13 @@ import os
 import pickle
 from types import SimpleNamespace
 
-import haiku as hk
 import jax
 import jax.numpy as jnp
 import mctx
 
-from network import AZNet
+from network import build
 from play.board import Board
+from selfplay.search import TRUST, search
 
 SRC = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BASELINE = os.path.join(SRC, "baselines", "gardner_chess_v0.ckpt")
@@ -57,34 +57,17 @@ def _read_checkpoint(path: str) -> dict:
     }
 
 
-def _build_network(num_actions: int, settings: dict):
-    """The pair of functions Haiku makes of AZNet: init creates weights, apply runs them.
-
-    "weights" is a pair as well: the learned numbers, and batch norm's running averages.
-    """
-
-    def forward(observation, is_training=False):
-        net = AZNet(
-            num_actions=num_actions,
-            num_channels=settings["num_channels"],
-            num_blocks=settings["num_layers"],
-            resnet_v2=settings["resnet_v2"],
-            policy_by_square=settings.get("policy_by_square", False),  # older ones do not have it
-        )
-        return net(observation, is_training=is_training, test_local_stats=False)
-
-    return hk.without_apply_rng(hk.transform_with_state(forward))
-
-
 class Agent:
     def __init__(self, env_id: str, weights, settings: dict, name: str):
         self.name = name
+        self.settings = settings
         self.board = Board(env_id)
         self.weights = weights
-        self.net = _build_network(self.board.env.num_actions, settings)
+        self.net = build(self.board.env.num_actions, settings)
         # Compiled once for each number of simulations (its third argument) and of positions,
         # then reused.
         self._compiled_search = jax.jit(self._search, static_argnums=2)
+        self._compiled_choice = jax.jit(self._fast_choice, static_argnums=2)
 
     @classmethod
     def load(cls, path: str = BASELINE) -> "Agent":
@@ -149,6 +132,7 @@ class Agent:
             recurrent_fn=self._look_ahead,
             num_simulations=simulations,
             invalid_actions=~state.legal_action_mask,
+            qtransform=TRUST,
             gumbel_scale=0.0,  # training adds noise here to explore. A real game should not.
         )
         # The one rule added on top of the search: play a checkmate that it has tried. On its
@@ -171,8 +155,17 @@ class Agent:
             "expects": tree.qvalues,
         }
 
+    def _fast_choice(self, weights, states, simulations):
+        return search(self.net, weights, states, jax.random.PRNGKey(0), simulations, noise=0.0).move
+
     def choose(self, states, simulations: int):
-        """The move it plays in each of a batch of positions, as pgx numbers the moves."""
+        """The move it plays in each of a batch of positions, as pgx numbers the moves.
+
+        For full chess, this takes the search of the trainer. It finds the same, but needs far
+        less memory, so that many games with many looks ahead fit on the GPU.
+        """
+        if self.board.size == 8 and simulations > 0:
+            return self._compiled_choice(self.weights, states, simulations)
         return self._compiled_search(self.weights, states, simulations)["action"]
 
     def think(self, state, simulations: int) -> dict:

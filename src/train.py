@@ -52,6 +52,7 @@ from pydantic import BaseModel
 
 import checkpoint
 from network import AZNet
+from selfplay.search import TRUST
 
 
 class Config(BaseModel, extra="forbid"):  # so that a misspelled setting is an error
@@ -186,6 +187,7 @@ def search(model, state, rng_key, gumbel_scale=1.0):
         recurrent_fn=look_ahead,
         num_simulations=config.num_simulations,
         invalid_actions=~jnp.take_along_axis(state.legal_action_mask, moves, axis=-1),
+        qtransform=TRUST,
         gumbel_scale=gumbel_scale,  # noise, so that it also tries moves it does not believe in
     )
     games = jnp.arange(games_per_device)

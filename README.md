@@ -48,11 +48,38 @@ Nobody showed it an opening. Still, it starts with 1. e4 and then brings out its
 What does not work yet:
 
 - It stopped getting better. It learned most in the first two hours, and the last five brought nothing that
-  100 games can show. So more hours alone will not help, and the training itself has to change.
+  100 games can show. The next section says why.
 - Without looking ahead, and picking its moves partly by chance, it wins 96% of its games against random
   moves and draws the rest.
 - A grandmaster has a rating of about 2,500, on the scale for people. The same number on Stockfish's scale
   is the [next goal](#what-is-next).
+
+## Why it stopped, and a new trainer
+
+The next day I looked for the reason and found four:
+
+- **It did not trust its own search.** The network learns from what the search finds. One number says how
+  much that counts against the network's first instinct. The search library has a default for Atari games, but
+  [the paper behind the search](https://openreview.net/forum?id=bERaNdoegnO) has a ten times higher value for
+  Go and chess. With that one, and without any training, the same network gets 73% of the points against its
+  old self when both look ahead 32 times, and 79% with 128.
+- **It always played the same opening.** After 10 moves, 54% of its games were in the same position.
+- **It learned from guesses.** For 59% of the positions the game was still going, so the network's own guess
+  stood in for the result.
+- **It saw every position only once.**
+
+`train_chess.py` is a new trainer for full chess that does all of this differently:
+
+- Every game starts with up to 6 random moves.
+- Positions wait in a memory until their game is over. It has room for 3 million, and the network learns
+  from each one about four times, mixed with positions from thousands of other games.
+- Only every fifth move gets a deep search, with 128 looks, and only those are learned. The four after it
+  get a quick one with 16, so that more games are finished.
+- The search is faster. The library copies all of its tables at every step back up the tree, and
+  `selfplay/tree.py` only changes the few numbers that matter. It finds exactly the same moves. With 512
+  games at once on an RTX 5080, it is 2.7 times as fast for 128 looks, and 5.6 times for 256.
+
+It has not trained for a whole night yet, so whether it gets further is still open.
 
 ## Play
 
@@ -96,8 +123,8 @@ shows both: what the network wanted at first, and what it chose after the search
 To learn, it repeats three steps, as AlphaZero did:
 
 1. Play on in many games against itself, with a search before every move.
-2. Give every position the result of its game. If the game is still going, the network's own guess
-   stands in for the result.
+2. Give every position the result of its game. `train_chess.py` waits until the game is over. In `train.py`,
+   the network's own guess stands in for the result of a game that is still going.
 3. Learn to predict what the search chose, and who won.
 
 It never sees a game played by people.
@@ -110,12 +137,13 @@ a draw.
 
 So there is a question to test: **does a network that has only ever played itself find out that the
 game is a draw, and when?** The pgx baseline comes close. At first it expects White to score 56% from
-the opening position, where 50% is a draw. After looking ahead 400 times it expects 51%.
+the opening position, where 50% is a draw. After looking ahead 400 times it expects 52%.
 
 ## What is next
 
-1. Get full chess to the level of a grandmaster, about 2,500, still only from its own games. That needs a
-   better trainer, and then many more nights on the same graphics card. The question is how far one gets.
+1. Get full chess to a rating of 2,500 on Stockfish's scale, with 800 looks ahead and still only from its own
+   games. The [new trainer](#why-it-stopped-and-a-new-trainer) gets up to 300 hours for that on the same
+   graphics card. It may not be enough, and I stop earlier if the rating does not move.
 2. Train a 5×5 network here, and see whether it finds the draw, and when.
 3. Put the page online, so that you can play without installing anything.
 4. Compare the speed of CPUs and GPUs, with more games at once and more looks ahead. Every run already
@@ -145,6 +173,7 @@ New here are:
   of training each, it won 195 of 200 games against the network of pgx's example, and lost none
 - for full chess, a search that only keeps the best 128 moves of each position instead of room for all
   4,672. With half precision, self-play is almost seven times faster on an RTX 5080
+- the new trainer for full chess, with a memory, different openings and a search that does not copy its tree
 - matches between two checkpoints, or against Stockfish, which also say whether the result can be luck
 
 ## Train your own
@@ -172,8 +201,22 @@ python train.py env_id=chess max_num_iters=2440
 python train.py resume=checkpoints/<run>/002440.ckpt learning_rate=0.0002 max_num_iters=3080
 ```
 
-`Config` in `train.py` lists all settings, and you type them like `env_id`. `use_wandb=true` also logs to
-Weights & Biases.
+The run at the top still had mctx's default weight for the results of the search. `train.py` has the
+better one now, so the same commands give you another network.
+
+For full chess, the new trainer is the better choice:
+
+```bash
+python train_chess.py                                           # from zero
+python train_chess.py start_from=checkpoints/<run>/003080.ckpt  # or from a network of train.py
+python train_chess.py resume=checkpoints/<run>/000400.ckpt      # go on with a stopped run
+```
+
+Ctrl+C stops it after the iteration that is running. The memory is saved next to the checkpoints, and takes
+3.3 GB there and in the RAM.
+
+`Config` in both files lists all settings, and you type them like `env_id`. In `train.py`, `use_wandb=true`
+also logs to Weights & Biases.
 
 This tiny run only checks that everything works, in about a minute:
 
@@ -267,11 +310,19 @@ python rating.py checkpoints/<run>
 ```text
 src/
   train.py               the trainer: self-play, search, learn, repeat
+  train_chess.py         the new trainer for full chess
   checkpoint.py          saves a run, and continues a stopped one
   match.py               plays two checkpoints against each other, or one against Stockfish
   rating.py              measures how strong a run became, hour by hour
   network.py             the network
   baselines/             the pgx baseline, a trained 5x5 network
+
+  selfplay/              the parts of the new trainer
+    games.py             many games at the same time, with deep and quick moves
+    search.py            the search for all of them
+    tree.py              makes mctx's way back up the tree faster
+    memory.py            keeps the positions until the network has learned from them
+    learning.py          teaches the network
 
   play/
     board.py             pgx's rules, translated into normal chess notation

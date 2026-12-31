@@ -113,3 +113,20 @@ class AZNet(hk.Module):
         v = v.reshape((-1,))
 
         return logits, v
+
+
+def build(num_actions, settings):
+    """Two functions: init makes a model and apply runs it. A model is a pair: the weights, and
+    the running averages of batch norm."""
+
+    def forward(observation, is_training=False):
+        net = AZNet(
+            num_actions=num_actions,
+            num_channels=settings["num_channels"],
+            num_blocks=settings["num_layers"],
+            resnet_v2=settings["resnet_v2"],
+            policy_by_square=settings.get("policy_by_square", False),  # older ones do not have it
+        )
+        return net(observation, is_training=is_training, test_local_stats=False)
+
+    return hk.without_apply_rng(hk.transform_with_state(forward))
